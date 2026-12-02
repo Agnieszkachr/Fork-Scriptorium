@@ -25,12 +25,12 @@ body { font-family: Inter, "Segoe UI", sans-serif; font-size: 14px; color: #1d23
 .panel { height: 100%; background: #fff; border: 1px solid #d5dae3; border-radius: 8px; display: flex; flex-direction: column; overflow: hidden; }
 .panel h2 { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: #4a5160; padding: 10px 14px; border-bottom: 1px solid #d5dae3; background: #f1f3f7; }
 .panel-body { padding: 14px; overflow: auto; flex: 1; }
-.panel-body input { width: 100%; border: 1px solid #d5dae3; border-radius: 6px; padding: 7px 10px; font-size: 14px; }
 .muted { color: #4a5160; }
 
 .statusbar { display: flex; gap: 2px; padding: 0 8px; background: #d5dae3; font-size: 12px; }
 .statusbar span { padding: 6px 12px; }
 .statusbar .on { background: #fff; font-weight: 600; }
+
 select.btn { padding-right: 6px; }
 select.btn:disabled { opacity: .5; cursor: default; }
 .small { font-size: 12px; }
@@ -45,10 +45,12 @@ select.btn:disabled { opacity: .5; cursor: default; }
 .vblock { padding: 6px 0 10px; border-bottom: 2px solid #d5dae3; }
 .vhead { font-size: 12px; font-weight: 600; color: #4a5160; margin-top: 6px; }
 .vblock .line { border-bottom: 1px solid #f0f2f6; padding: 6px 0; }
+.vblock.sel { background: #f5f8fd; box-shadow: inset 3px 0 0 #1f3a5f; padding-left: 8px; }
 
 .chapter { font-size: 18px; line-height: 1.9; font-family: "Source Serif 4", Georgia, serif; }
 .chapter.txt-he { font-size: 26px; line-height: 2.2; }
 .vnum { font-size: 11px; font-weight: 600; color: #1f3a5f; margin: 0 3px; }
+
 .search-box { padding: 10px 12px; border-bottom: 1px solid #e6e9ef; display: flex; flex-direction: column; gap: 8px; }
 .search-row { display: flex; gap: 6px; }
 .search-row input { flex: 1; min-width: 0; border: 1px solid #d5dae3; border-radius: 6px; padding: 7px 10px; font-size: 14px; }
@@ -66,4 +68,43 @@ select.btn:disabled { opacity: .5; cursor: default; }
 .pad { padding: 14px; }
 mark { background: #fff3c4; border-radius: 3px; padding: 0 2px; }
 
-.vblock.sel { background: #f5f8fd; box-shadow: inset 3px 0 0 #1f3a5f; padding-left: 8px; }npm 
+/* Klikalne słowa (hebrajski, grecki) */
+.w { cursor: pointer; border-radius: 4px; padding: 0 1px; }
+.w:hover { background: #fff3c4; }
+.w.sel { background: #cfe0f7; box-shadow: 0 0 0 1px #9db4d6; }
+
+/* Dymek po najechaniu na słowo */
+.tip { position: fixed; transform: translateX(-50%); z-index: 50; max-width: 300px; pointer-events: none;
+       background: #1d2330; color: #fff; font-family: Inter, "Segoe UI", sans-serif; font-size: 12px;
+       line-height: 1.4; padding: 6px 10px; border-radius: 6px; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
+.tip-head { font-weight: 600; font-size: 13px; margin-bottom: 2px; font-family: "SBL Greek", "Times New Roman", serif; }
+
+/* Panel analizy */
+.big-word { font-size: 34px; line-height: 1.4; margin-bottom: 2px; }
+.big-word.txt-grc { font-size: 30px; }
+.an { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 13px; }
+.an th { text-align: left; font-weight: 600; color: #4a5160; padding: 6px 10px 6px 0; width: 38%; vertical-align: top; border-bottom: 1px solid #f0f2f6; }
+.an td { padding: 6px 0; border-bottom: 1px solid #f0f2f6; }
+.an .code { font-family: Consolas, monospace; font-size: 12px; color: #4a5160; }
+
+.translit { font-size: 14px; color: #4a5160; font-style: italic; margin-bottom: 4px; }
+.tip-he { font-family: "SBL Hebrew", "Times New Roman", serif; font-size: 16px; }
+.tip-tr { font-family: Inter, "Segoe UI", sans-serif; font-size: 12px; font-weight: 400; opacity: .8; font-style: italic; }
+.tip-gloss { font-size: 12px; }
+.tip-morph { font-size: 11px; opacity: .75; margin-top: 2px; }
+.def { margin-top: 10px; font-size: 12px; color: #4a5160; }
+.def summary { cursor: pointer; font-weight: 600; }
+.def p { margin: 6px 0 0; line-height: 1.5; }
+
+/* Pełne hasło słownikowe w panelu analizy */
+.lexfull { margin-top: 14px; border-top: 1px solid #e6e9ef; padding-top: 8px; }
+.lexfull h3 { margin: 0 0 6px; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: #4a5160; }
+.lexbody { font-size: 13px; line-height: 1.5; direction: ltr; text-align: left; }
+.lexbody .lx { margin: 3px 0; }
+.lexbody .lx.head { font-size: 14px; margin-bottom: 6px; }
+.lexbody .d1 { padding-left: 14px; }
+.lexbody .d2 { padding-left: 28px; }
+.lexbody .d3 { padding-left: 42px; }
+.lexbody a.ref { color: #1a7f37; cursor: pointer; text-decoration: none; }
+.lexbody a.ref:hover { text-decoration: underline; }
+.lexbody .ref.off { color: #1a7f37; opacity: .7; }

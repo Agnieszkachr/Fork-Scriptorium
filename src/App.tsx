@@ -1,18 +1,31 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { MouseEvent } from "react";
 import Database from "@tauri-apps/plugin-sql";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import type { ImperativePanelHandle } from "react-resizable-panels";
+import { describeMorph } from "./morph";
 import "./App.css";
 
 // Tymczasowo na stałe; później przeniesiemy do ustawień programu
 const DB_PATH = "sqlite:D:/projekty/Biblia_data/biblia.db";
 const MAX_HITS = 500;
 
-type Book = { id: number; short_pl: string; name_pl: string };
-type Translation = { id: number; code: string; name: string; lang: string };
+type Book = { id: number; bw: string; short_pl: string; name_pl: string };
+type Translation = { id: number; code: string; name: string; lang: string; has_tokens: number };
 type Row = { translation_id: number; chapter: number; verse: number; text: string };
+type Token = {
+  translation_id: number; chapter: number; verse: number; pos: number;
+  text: string; lemma: string | null; strong: string | null; morph: string | null;
+};
+type LexEntry = {
+  strong: string; lemma: string | null; translit: string | null;
+  gloss_en: string | null; definition: string | null;
+};
+type FullEntry = { source: string; html: string };
 type Hit = { book_id: number; chapter: number; verse: number; text: string };
 type Mode = "verse" | "chapter" | "parallel";
+type Selected = { tr: Translation; tok: Token; bookId: number };
+type Tip = { x: number; y: number; tr: Translation; tok: Token };
 
 function togglePanel(ref: React.RefObject<ImperativePanelHandle | null>) {
   const p = ref.current;
@@ -46,13 +59,65 @@ function highlight(text: string, terms: string[], prefix: boolean) {
   });
 }
 
-// Tekst z właściwym kierunkiem pisma i czcionką (hebrajski od prawej do lewej)
-function Text({ tr, text }: { tr: Translation; text: string }) {
-  const dir = tr.lang === "he" ? "rtl" : "ltr";
+// Klucze hasła słownikowego dla słowa: hebrajski "H1254a" (numer + litera z OSHB) i "H1254"; grecki "G3056"
+function lexKeys(tr: Translation, t: Token): string[] {
+  if (tr.lang === "he" && t.lemma) {
+    const all = [...t.lemma.matchAll(/(\d+)(?:\s+([a-z]))?/g)];
+    const last = all[all.length - 1];
+    if (!last) return [];
+    return last[2] ? [`H${last[1]}${last[2]}`, `H${last[1]}`] : [`H${last[1]}`];
+  }
+  return t.strong ? [t.strong] : [];
+}
+
+const tokId = (t: Token) => `${t.translation_id}:${t.chapter}:${t.verse}:${t.pos}`;
+
+// Dla każdego słowa wyznacza to, co po nim następuje w tekście wersetu
+// (spację, maqqef "־", znak końca wersetu "׃"), żeby zachować oryginalny zapis.
+function afterTokens(text: string, toks: Token[]): string[] {
+  const starts: number[] = [];
+  let from = 0;
+  for (const t of toks) {
+    const i = text.indexOf(t.text, from);
+    if (i < 0) return toks.map(() => " ");
+    starts.push(i);
+    from = i + t.text.length;
+  }
+  return toks.map((t, i) => {
+    const end = starts[i] + t.text.length;
+    return text.slice(end, i + 1 < toks.length ? starts[i + 1] : undefined);
+  });
+}
+
+type TokensProps = {
+  tr: Translation;
+  text: string;
+  toks: Token[];
+  selId: string | null;
+  onHover: (e: MouseEvent<HTMLSpanElement>, tr: Translation, t: Token) => void;
+  onLeave: () => void;
+  onPick: (tr: Translation, t: Token) => void;
+};
+
+// Werset złożony z klikalnych słów
+function Tokens({ tr, text, toks, selId, onHover, onLeave, onPick }: TokensProps) {
+  const after = afterTokens(text, toks);
   return (
-    <span dir={dir} className={`txt txt-${tr.lang}`}>
-      {text}
-    </span>
+    <>
+      {toks.map((t, i) => (
+        <span key={t.pos}>
+          <span
+            className={`w ${selId === tokId(t) ? "sel" : ""}`}
+            onMouseEnter={(e) => onHover(e, tr, t)}
+            onMouseLeave={onLeave}
+            onClick={() => onPick(tr, t)}
+          >
+            {t.text}
+          </span>
+          {after[i]}
+        </span>
+      ))}
+    </>
   );
 }
 
@@ -72,7 +137,15 @@ export default function App() {
   const [verseCount, setVerseCount] = useState(1);
   const [mode, setMode] = useState<Mode>("verse");
   const [rows, setRows] = useState<Row[]>([]);
+  const [tokens, setTokens] = useState<Token[]>([]);
+  const lexCache = useRef<Record<string, LexEntry | null>>({});
+  const [lexVer, setLexVer] = useState(0);
+  const [full, setFull] = useState<FullEntry | null>(null);
   const [error, setError] = useState("");
+
+  // Dymek i analiza
+  const [tip, setTip] = useState<Tip | null>(null);
+  const [sel, setSel] = useState<Selected | null>(null);
 
   // Wyszukiwarka
   const [query, setQuery] = useState("");
@@ -89,9 +162,9 @@ export default function App() {
       try {
         const db = await Database.load(DB_PATH);
         dbRef.current = db;
-        setBooks(await db.select<Book[]>("SELECT id, short_pl, name_pl FROM books ORDER BY ord"));
+        setBooks(await db.select<Book[]>("SELECT id, bw, short_pl, name_pl FROM books ORDER BY ord"));
         const tr = await db.select<Translation[]>(
-          "SELECT id, code, name, lang FROM translations ORDER BY id"
+          "SELECT id, code, name, lang, has_tokens FROM translations ORDER BY id"
         );
         setTranslations(tr);
         const defaults = tr.filter((t) => ["BT", "BG", "OSHB"].includes(t.code)).map((t) => t.id);
@@ -126,25 +199,83 @@ export default function App() {
       .catch((e) => setError(String(e)));
   }, [ready, bookId, chapter]);
 
-  // 4. Pobranie tekstu do wyświetlenia
+  // 4. Pobranie tekstu (i słów z analizą) do wyświetlenia
   useEffect(() => {
     const db = dbRef.current;
     if (!ready || !db) return;
-    const ids = active.join(",") || "0";
+    const ids = active.join(",") || "0"; // liczby z bazy, więc bezpieczne
+    const tokIds = translations
+      .filter((t) => active.includes(t.id) && t.has_tokens)
+      .map((t) => t.id)
+      .join(",");
     const onlyVerse = mode === "verse";
-    const sql = `SELECT translation_id, chapter, verse, text FROM verses
-                 WHERE book_id = $1 AND chapter = $2
-                 ${onlyVerse ? "AND verse = $3" : ""}
-                 AND translation_id IN (${ids})
-                 ORDER BY verse`;
     const params = onlyVerse ? [bookId, chapter, verse] : [bookId, chapter];
-    db.select<Row[]>(sql, params)
-      .then((r) => {
+    const verseFilter = onlyVerse ? "AND verse = $3" : "";
+
+    const rowsSql = `SELECT translation_id, chapter, verse, text FROM verses
+                     WHERE book_id = $1 AND chapter = $2 ${verseFilter}
+                     AND translation_id IN (${ids}) ORDER BY verse`;
+    const tokSql = `SELECT translation_id, chapter, verse, pos, text, lemma, strong, morph FROM tokens
+                    WHERE book_id = $1 AND chapter = $2 ${verseFilter}
+                    AND translation_id IN (${tokIds}) ORDER BY translation_id, verse, pos`;
+
+    Promise.all([
+      db.select<Row[]>(rowsSql, params),
+      tokIds ? db.select<Token[]>(tokSql, params) : Promise.resolve([] as Token[]),
+    ])
+      .then(async ([r, t]) => {
+        // hasła słownikowe dla wyświetlanych słów (tylko te, których jeszcze nie mamy)
+        const need = new Set<string>();
+        for (const tok of t) {
+          const tr = translations.find((x) => x.id === tok.translation_id);
+          if (!tr) continue;
+          for (const k of lexKeys(tr, tok)) {
+            if (/^[HG]\d+[a-z]?$/.test(k) && !(k in lexCache.current)) need.add(k);
+          }
+        }
+        if (need.size > 0) {
+          const keys = [...need];
+          const list = keys.map((k) => `'${k}'`).join(",");
+          const got = await db.select<LexEntry[]>(
+            `SELECT strong, lemma, translit, gloss_en, definition FROM lexicon WHERE strong IN (${list})`
+          );
+          for (const k of keys) lexCache.current[k] = null;
+          for (const e of got) lexCache.current[e.strong] = e;
+          setLexVer((v) => v + 1);
+        }
         setRows(r);
+        setTokens(t);
         setError("");
       })
       .catch((e) => setError(String(e)));
-  }, [ready, bookId, chapter, verse, mode, active]);
+  }, [ready, bookId, chapter, verse, mode, active, translations]);
+
+  // 4b. Pełne hasło słownikowe klikniętego słowa (ładowane na żądanie)
+  useEffect(() => {
+    const db = dbRef.current;
+    if (!sel || !db) {
+      setFull(null);
+      return;
+    }
+    const keys = lexKeys(sel.tr, sel.tok).filter((k) => /^[HG]\d+[a-z]?$/.test(k));
+    if (keys.length === 0) {
+      setFull(null);
+      return;
+    }
+    let cancelled = false;
+    db.select<{ strong: string; source: string; html: string }[]>(
+      `SELECT strong, source, html FROM lexicon_full WHERE strong IN (${keys.map((k) => `'${k}'`).join(",")})`
+    )
+      .then((r) => {
+        if (cancelled) return;
+        const best = keys.map((k) => r.find((x) => x.strong === k)).find(Boolean);
+        setFull(best ? { source: best.source, html: best.html } : null);
+      })
+      .catch(() => !cancelled && setFull(null));
+    return () => {
+      cancelled = true;
+    };
+  }, [sel]);
 
   // 5. W układzie równoległym przewiń do wybranego wersetu
   useEffect(() => {
@@ -152,6 +283,18 @@ export default function App() {
       document.getElementById(`v-${verse}`)?.scrollIntoView({ block: "center" });
     }
   }, [rows, mode, verse]);
+
+  // Słowa pogrupowane: "przekład:werset" -> lista słów
+  const tokMap = useMemo(() => {
+    const m = new Map<string, Token[]>();
+    for (const t of tokens) {
+      const k = `${t.translation_id}:${t.verse}`;
+      const arr = m.get(k);
+      if (arr) arr.push(t);
+      else m.set(k, [t]);
+    }
+    return m;
+  }, [tokens]);
 
   async function runSearch() {
     const db = dbRef.current;
@@ -189,10 +332,68 @@ export default function App() {
     if (mode === "chapter") setMode("verse");
   }
 
+  // Kliknięcie zielonego odnośnika w haśle słownika otwiera werset w oknie głównym
+  function onLexClick(e: MouseEvent<HTMLDivElement>) {
+    const a = (e.target as HTMLElement).closest("a.ref") as HTMLElement | null;
+    const m = a?.dataset.ref?.match(/^(\w+)\.(\d+)\.(\d+)$/);
+    if (!m) return;
+    const b = books.find((x) => x.bw === m[1]);
+    if (!b) return;
+    setBookId(b.id);
+    setChapter(Number(m[2]));
+    setVerse(Number(m[3]));
+    if (mode === "chapter") setMode("verse");
+  }
+
+  function hoverToken(e: MouseEvent<HTMLSpanElement>, tr: Translation, tok: Token) {
+    const r = e.currentTarget.getBoundingClientRect();
+    setTip({ x: r.left + r.width / 2, y: r.bottom + 6, tr, tok });
+  }
+
+  function pickToken(tr: Translation, tok: Token) {
+    setSel({ tr, tok, bookId });
+    if (analysisRef.current?.isCollapsed()) analysisRef.current.expand();
+  }
+
   const activeTr = translations.filter((t) => active.includes(t.id));
   const searchTrObj = translations.find((t) => t.id === searchTr);
   const find = (trId: number, v: number) =>
     rows.find((r) => r.translation_id === trId && r.verse === v)?.text;
+
+  // Hasło słownikowe dla słowa (lexVer wymusza odświeżenie po dociągnięciu danych)
+  const lexOf = (tr: Translation, tok: Token): LexEntry | undefined => {
+    void lexVer;
+    for (const k of lexKeys(tr, tok)) {
+      const e = lexCache.current[k];
+      if (e) return e;
+    }
+    return undefined;
+  };
+
+  // Tekst wersetu: z klikalnymi słowami (hebrajski, grecki) albo zwykły
+  function renderVerse(tr: Translation, v: number) {
+    const text = find(tr.id, v);
+    if (text === undefined) return null;
+    const toks = tokMap.get(`${tr.id}:${v}`);
+    const dir = tr.lang === "he" ? "rtl" : "ltr";
+    return (
+      <span dir={dir} className={`txt txt-${tr.lang}`}>
+        {toks && toks.length > 0 ? (
+          <Tokens
+            tr={tr}
+            text={text}
+            toks={toks}
+            selId={sel ? tokId(sel.tok) : null}
+            onHover={hoverToken}
+            onLeave={() => setTip(null)}
+            onPick={pickToken}
+          />
+        ) : (
+          text
+        )}
+      </span>
+    );
+  }
 
   function toggleTranslation(id: number) {
     setActive((cur) =>
@@ -234,6 +435,17 @@ export default function App() {
   const range = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
   const verseNumbers = [...new Set(rows.map((r) => r.verse))].sort((a, b) => a - b);
   const primary = activeTr[0];
+
+  // Dane do dymka i panelu analizy
+  const tipInfo = tip ? describeMorph(tip.tr.lang, tip.tok.morph) : null;
+  const selInfo = sel ? describeMorph(sel.tr.lang, sel.tok.morph) : null;
+  const tipLex = tip ? lexOf(tip.tr, tip.tok) : undefined;
+  const selLex = sel ? lexOf(sel.tr, sel.tok) : undefined;
+  // Forma podstawowa: grecki z SBLGNT, hebrajski ze słownika
+  const lemmaOf = (tr: Translation, tok: Token, lex?: LexEntry) =>
+    tr.lang === "grc" ? tok.lemma : lex?.lemma ?? null;
+  const selBook = sel ? books.find((b) => b.id === sel.bookId) : undefined;
+  const tipLeft = tip ? Math.min(Math.max(tip.x, 150), window.innerWidth - 150) : 0;
 
   return (
     <div className="app">
@@ -364,11 +576,11 @@ export default function App() {
             <div className="hits">
               {hits.map((h) => {
                 const b = books.find((x) => x.id === h.book_id);
-                const sel = h.book_id === bookId && h.chapter === chapter && h.verse === verse;
+                const isSel = h.book_id === bookId && h.chapter === chapter && h.verse === verse;
                 return (
                   <button
                     key={`${h.book_id}-${h.chapter}-${h.verse}`}
-                    className={`hit ${sel ? "on" : ""}`}
+                    className={`hit ${isSel ? "on" : ""}`}
                     onClick={() => openHit(h)}
                   >
                     <strong>{b?.short_pl} {h.chapter}:{h.verse}</strong>
@@ -398,11 +610,7 @@ export default function App() {
                 activeTr.map((t) => (
                   <div className="line" key={t.id}>
                     <span className="tag">{t.code}</span>
-                    {find(t.id, verse) ? (
-                      <Text tr={t} text={find(t.id, verse)!} />
-                    ) : (
-                      <span className="muted">— brak wersetu w tym przekładzie</span>
-                    )}
+                    {renderVerse(t, verse) ?? <span className="muted">— brak wersetu w tym przekładzie</span>}
                   </div>
                 ))}
 
@@ -415,7 +623,7 @@ export default function App() {
                       .map((r) => (
                         <span key={r.verse}>
                           <sup className="vnum">{r.verse}</sup>
-                          {r.text}{" "}
+                          {renderVerse(primary, r.verse)}{" "}
                         </span>
                       ))}
                   </p>
@@ -429,11 +637,7 @@ export default function App() {
                     {activeTr.map((t) => (
                       <div className="line" key={t.id}>
                         <span className="tag">{t.code}</span>
-                        {find(t.id, n) ? (
-                          <Text tr={t} text={find(t.id, n)!} />
-                        ) : (
-                          <span className="muted">—</span>
-                        )}
+                        {renderVerse(t, n) ?? <span className="muted">—</span>}
                       </div>
                     ))}
                   </div>
@@ -448,7 +652,61 @@ export default function App() {
           <section className="panel">
             <h2>Analiza morfologiczna</h2>
             <div className="panel-body">
-              <p className="muted">Po kliknięciu słowa pojawi się tu jego analiza.</p>
+              {!sel && (
+                <p className="muted">
+                  Kliknij słowo hebrajskie lub greckie (przekłady OSHB i SBLGNT), a pojawi się tu jego analiza.
+                </p>
+              )}
+              {sel && (
+                <>
+                  <div
+                    dir={sel.tr.lang === "he" ? "rtl" : "ltr"}
+                    className={`big-word txt-${sel.tr.lang}`}
+                  >
+                    {lemmaOf(sel.tr, sel.tok, selLex) ?? sel.tok.text}
+                  </div>
+                  {selLex?.translit && <div className="translit">{selLex.translit}</div>}
+                  <p className="muted small">
+                    {sel.tr.code} · {selBook?.short_pl} {sel.tok.chapter}:{sel.tok.verse} · słowo {sel.tok.pos}
+                  </p>
+                  <table className="an">
+                    <tbody>
+                      <tr>
+                        <th>Forma w tekście</th>
+                        <td dir={sel.tr.lang === "he" ? "rtl" : "ltr"} className={`txt-${sel.tr.lang}`}>
+                          {sel.tok.text}
+                        </td>
+                      </tr>
+                      {sel.tok.strong && (
+                        <tr><th>Strong</th><td>{sel.tok.strong}</td></tr>
+                      )}
+                      {selLex?.gloss_en && (
+                        <tr><th>Znaczenie (ang.)</th><td>{selLex.gloss_en}</td></tr>
+                      )}
+                      {selInfo?.rows.map(([k, v], i) => (
+                        <tr key={i}><th>{k}</th><td>{v}</td></tr>
+                      ))}
+                      <tr><th>Kod</th><td className="code">{sel.tok.morph}</td></tr>
+                    </tbody>
+                  </table>
+                  {full && (
+                    <section className="lexfull">
+                      <h3>Znaczenia</h3>
+                      <div className="lexbody" onClick={onLexClick} dangerouslySetInnerHTML={{ __html: full.html }} />
+                      <p className="muted small">Źródło: {full.source}</p>
+                    </section>
+                  )}
+                  {selLex?.definition && (
+                    <details className="def">
+                      <summary>Hasło Stronga (ang.)</summary>
+                      <p>{selLex.definition}</p>
+                    </details>
+                  )}
+                  <p className="muted small">
+                    Polskie tłumaczenia haseł pojawią się w kolejnym etapie.
+                  </p>
+                </>
+              )}
             </div>
           </section>
         </Panel>
@@ -459,6 +717,17 @@ export default function App() {
           <span key={t.id} className="on">{t.code}</span>
         ))}
       </div>
+
+      {tip && (
+        <div className="tip" style={{ left: tipLeft, top: tip.y }}>
+          <div className={`tip-head tip-${tip.tr.lang}`}>
+            {lemmaOf(tip.tr, tip.tok, tipLex) ?? tip.tok.text}
+            {tipLex?.translit ? <span className="tip-tr"> · {tipLex.translit}</span> : null}
+          </div>
+          {tipLex?.gloss_en && <div className="tip-gloss">{tipLex.gloss_en}</div>}
+          {tipInfo && <div className="tip-morph">{tipInfo.short}</div>}
+        </div>
+      )}
     </div>
   );
 }
