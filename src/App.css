@@ -31,3 +31,21 @@ body { font-family: Inter, "Segoe UI", sans-serif; font-size: 14px; color: #1d23
 .statusbar { display: flex; gap: 2px; padding: 0 8px; background: #d5dae3; font-size: 12px; }
 .statusbar span { padding: 6px 12px; }
 .statusbar .on { background: #fff; font-weight: 600; }
+select.btn { padding-right: 6px; }
+select.btn:disabled { opacity: .5; cursor: default; }
+.small { font-size: 12px; }
+.error { color: crimson; }
+
+.line { display: flex; gap: 14px; align-items: baseline; padding: 10px 0; border-bottom: 1px solid #e6e9ef; }
+.tag { flex: 0 0 48px; font-size: 12px; font-weight: 600; color: #1f3a5f; }
+.txt { flex: 1; font-size: 18px; line-height: 1.6; font-family: "Source Serif 4", Georgia, serif; }
+.txt-he { font-size: 28px; line-height: 1.9; font-family: "SBL Hebrew", "Ezra SIL", "Noto Serif Hebrew", "Times New Roman", serif; }
+.txt-grc { font-size: 20px; font-family: "SBL Greek", "Gentium Plus", "Times New Roman", serif; }
+
+.vblock { padding: 6px 0 10px; border-bottom: 2px solid #d5dae3; }
+.vhead { font-size: 12px; font-weight: 600; color: #4a5160; margin-top: 6px; }
+.vblock .line { border-bottom: 1px solid #f0f2f6; padding: 6px 0; }
+
+.chapter { font-size: 18px; line-height: 1.9; font-family: "Source Serif 4", Georgia, serif; }
+.chapter.txt-he { font-size: 26px; line-height: 2.2; }
+.vnum { font-size: 11px; font-weight: 600; color: #1f3a5f; margin: 0 3px; }
