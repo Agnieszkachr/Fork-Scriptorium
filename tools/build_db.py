@@ -95,6 +95,7 @@ def strip_marks(s):
     return unicodedata.normalize("NFC", "".join(c for c in d if unicodedata.category(c) != "Mn"))
 
 def search_norm(s):
+    s = s.replace("æ", "ae").replace("Æ", "AE").replace("œ", "oe").replace("Œ", "OE")
     s = s.replace("ł", "l").replace("Ł", "L")
     s = strip_marks(s).lower().replace("ς", "σ")
     s = re.sub(r"[^\w\s]|_", " ", s)          # interpunkcja, maqqef, sof pasuk -> spacja

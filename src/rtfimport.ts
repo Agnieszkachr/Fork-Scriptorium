@@ -88,7 +88,7 @@ export function sniff(raw: string): Kind | null {
 
 // ---------- wyszukiwanie i lista słów ----------
 export function searchNorm(s: string): string {
-  return s.replace(/ł/g, "l").replace(/Ł/g, "L").normalize("NFD").replace(/\p{Mn}/gu, "").normalize("NFC")
+  return s.replace(/æ/g, "ae").replace(/Æ/g, "AE").replace(/œ/g, "oe").replace(/Œ/g, "OE").replace(/ł/g, "l").replace(/Ł/g, "L").normalize("NFD").replace(/\p{Mn}/gu, "").normalize("NFC")
     .toLowerCase().replace(/ς/g, "σ").replace(/[^\p{L}\p{N}\s]|_/gu, " ").replace(/\s+/g, " ").trim();
 }
 function surface(tok: string, lang: string): string {

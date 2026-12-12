@@ -11,7 +11,7 @@ podstawowej tylko wtedy, gdy je wskażesz w --keep. Taki instalator jest wyłąc
 """
 import argparse, os, shutil, sqlite3
 
-BASE_VERSION = 1   # zwiększaj, gdy zmieniasz strukturę bazy podstawowej
+BASE_VERSION = 2   # zwiększaj, gdy zmieniasz strukturę bazy podstawowej
 
 def main():
     ap = argparse.ArgumentParser()

@@ -7,8 +7,9 @@ import { describeMorph } from "./morph";
 import SettingsDialog from "./SettingsDialog";
 import PackageMaker from "./PackageMaker";
 import AboutDialog from "./AboutDialog";
+import { sanitizeHtml } from "./sanitize";
 import Splash from "./Splash";
-import { getDbPath, installDictPackage, installPackage, pickDictPackage, pickPackage, removeTranslation } from "./modules";
+import { finishMigration, getDbPath, installDictPackage, installPackage, migrateUserData, pendingMigration, pickDictPackage, pickPackage, removeTranslation } from "./modules";
 import { GREEK_MAP, HEBREW_MAP, toScript } from "./translit";
 import { cssFamily, loadSettings, saveSettings, ZOOM_MAX, ZOOM_MIN, type Script, type Settings } from "./settings";
 import "./App.css";
@@ -120,6 +121,7 @@ function togglePanel(ref: React.RefObject<ImperativePanelHandle | null>) {
 // małe litery, bez interpunkcji). Dzięki temu "swiatlosc" znajdzie "światłość".
 function searchNorm(s: string): string {
   return s
+    .replace(/æ/g, "ae").replace(/Æ/g, "AE").replace(/œ/g, "oe").replace(/Œ/g, "OE")
     .replace(/ł/g, "l")
     .replace(/Ł/g, "L")
     .normalize("NFD")
@@ -213,6 +215,8 @@ export default function App() {
   const SPLASH_MIN_MS = 2200;
   const splashStart = useRef(Date.now());
   const [splashFade, setSplashFade] = useState(false);
+  const [mig, setMig] = useState<{ msg: string; frac: number } | null>(null);
+  const [migError, setMigError] = useState<string | null>(null);
   const [splashDone, setSplashDone] = useState(false);
   const [books, setBooks] = useState<Book[]>([]);
   const [translations, setTranslations] = useState<Translation[]>([]);
@@ -367,6 +371,19 @@ export default function App() {
         const path = (await getDbPath()).replace(/\\/g, "/");
         const db = await Database.load("sqlite:" + path);
         dbRef.current = db;
+        // po aktualizacji programu: przenieś przekłady i słowniki doinstalowane przez użytkownika do nowej bazy
+        try {
+          const pend = await pendingMigration();
+          if (pend) {
+            setMig({ msg: "Przygotowuję aktualizację…", frac: 0 });
+            await migrateUserData(db, pend, (msg, frac) => setMig({ msg, frac }));
+            await finishMigration();
+          }
+        } catch (e) {
+          // stara baza zostaje na dysku - przenoszenie zostanie ponowione przy następnym uruchomieniu
+          setMigError("Nie udało się przenieść Twoich przekładów i słowników ze starej bazy: " + String(e) + " Dane nie zostały usunięte; program spróbuje ponownie przy następnym uruchomieniu.");
+        }
+        setMig(null);
         const { tr, apoIds } = await loadCatalog(db);
         const apoSaved = tr.find((t) => t.code === SESSION.apo && apoIds.includes(t.id));
         if (apoSaved) setApoId(apoSaved.id);
@@ -1112,8 +1129,34 @@ export default function App() {
   const selBook = sel ? books.find((b) => b.id === sel.bookId) : undefined;
   const tipLeft = tip ? Math.min(Math.max(tip.x, 150), window.innerWidth - 150) : 0;
 
+  // Błąd przy starcie (np. brak miejsca na dysku przy kopiowaniu bazy): wyraźny komunikat zamiast pustego okna
+  if (mig && !ready) {
+    return (
+      <div className="fatal">
+        <h2>Aktualizacja bazy danych</h2>
+        <p>{mig.msg}</p>
+        <progress value={mig.frac} max={1} style={{ width: "100%" }} />
+        <p className="muted small">Program zawiera nowszą bazę tekstów i słowników. Przenoszę Twoje własne przekłady i słowniki — to dzieje się jednorazowo, nie zamykaj programu.</p>
+      </div>
+    );
+  }
+  if (error && !ready) {
+    return (
+      <div className="fatal">
+        <h2>Nie można uruchomić programu</h2>
+        <p>{error}</p>
+        <p className="muted small">Po usunięciu przyczyny uruchom Scriptorium ponownie.</p>
+      </div>
+    );
+  }
+
   return (
     <div className="app" style={appStyle}>
+      {migError && (
+        <div className="migbanner">
+          {migError} <button className="linkbtn" onClick={() => setMigError(null)}>Zamknij</button>
+        </div>
+      )}
 
       <div className="ribbon">
         <div className="ribbon-tabs" role="tablist">
@@ -1809,7 +1852,7 @@ export default function App() {
                       <section key={d.code} className="lexfull dictsec">
                         <h3>{d.name}{d.restricted ? <span className="dwarn"> ⚠</span> : null}</h3>
                         {dictEntries[d.code] ? (
-                          <div className="lexbody" onClick={onLexClick} dangerouslySetInnerHTML={{ __html: dictEntries[d.code] }} />
+                          <div className="lexbody" onClick={onLexClick} dangerouslySetInnerHTML={{ __html: sanitizeHtml(dictEntries[d.code]) }} />
                         ) : (
                           <p className="muted small">brak hasła</p>
                         )}

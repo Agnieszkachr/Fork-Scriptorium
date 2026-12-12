@@ -415,3 +415,8 @@ table.lic tr.editing { background: var(--surface2); }
 .licbtns { display: flex; gap: 12px; align-items: center; margin-top: 4px; }
 .linkbtn { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font-size: 12px; text-decoration: underline; }
 .linkbtn.danger { color: #b42318; }
+
+.fatal { max-width: 680px; margin: 12vh auto; padding: 24px; line-height: 1.5; }
+.fatal h2 { color: #b42318; }
+
+.migbanner { background: #fff4e5; color: #7a4a00; border-bottom: 1px solid #f0c27a; padding: 8px 14px; font-size: 13px; }
