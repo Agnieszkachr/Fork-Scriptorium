@@ -4,8 +4,9 @@ use std::sync::Mutex;
 use tauri::{path::BaseDirectory, AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
-/// Pliki, które użytkownik sam wskazał w oknie dialogowym. Tylko do nich strona programu ma dostęp -
-/// dzięki temu złośliwy kod w treści (np. w pobranym słowniku) nie może czytać ani zapisywać innych plików.
+/// Pliki, które użytkownik sam wskazał w oknie dialogowym. Polecenia plikowe tego programu działają
+/// tylko na nich. Nie dotyczy to wtyczki SQL: przez nią strona ma pełny dostęp do bazy i może dołączyć
+/// (ATTACH) inny istniejący plik SQLite, dlatego wszystkie zapytania muszą przekazywać dane jako parametry.
 #[derive(Default)]
 struct Allowed(Mutex<HashSet<String>>);
 

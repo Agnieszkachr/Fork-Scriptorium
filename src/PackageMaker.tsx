@@ -1,9 +1,9 @@
 import { useState } from "react";
 import type Database from "@tauri-apps/plugin-sql";
-import { installPkg, pickRtfFiles, readBytes, savePackageFile } from "./modules";
+import { installPkg, pickRtfFiles, readBytes, savePackageFile, type Installed } from "./modules";
 import { KIND_HINTS, KIND_LABELS, buildPackage, bytesToLatin1, parseApokryf, parseBw, parseHebrew, parseKsiega, sniff, type Kind, type Parsed, type DbBook } from "./rtfimport";
 
-type Props = { db: Database; onClose: () => void; onInstalled: (code: string, name: string, verses: number) => void };
+type Props = { db: Database; onClose: () => void; onInstalled: (res: Installed) => void };
 
 export default function PackageMaker({ db, onClose, onInstalled }: Props) {
   const [files, setFiles] = useState<string[]>([]);
@@ -75,9 +75,9 @@ export default function PackageMaker({ db, onClose, onInstalled }: Props) {
         const path = await savePackageFile(r.pkg);
         setMsg(path ? `Zapisano paczkę: ${path} (${r.pkg.verses.length} wersetów).` : "Anulowano.");
       } else {
-        await installPkg(db, r.pkg, (m) => setMsg(m));
-        onInstalled(r.pkg.translation.code, r.pkg.translation.name, r.pkg.verses.length);
-        setMsg(`Zainstalowano: ${r.pkg.translation.name} (${r.pkg.verses.length} wersetów).`);
+        const res = await installPkg(db, r.pkg, (m) => setMsg(m));
+        onInstalled(res);
+        setMsg(`Zainstalowano: ${res.name} (${res.verses} wersetów).`);
       }
     } catch (e) {
       setMsg("Błąd: " + String(e));
