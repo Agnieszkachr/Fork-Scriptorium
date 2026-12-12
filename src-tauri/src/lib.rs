@@ -113,6 +113,36 @@ async fn finish_migration(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Usuwa wszystkie dane programu (bazę, ustawienia) i zamyka program. Folder jest kasowany już po
+/// zakończeniu procesu, bo na Windows nie da się usunąć plików, które program ma jeszcze otwarte.
+#[tauri::command]
+async fn delete_app_data(app: AppHandle) -> Result<(), String> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for d in [app.path().app_data_dir(), app.path().app_local_data_dir()].into_iter().flatten() {
+        // zabezpieczenie: kasujemy wyłącznie folder nazwany identyfikatorem programu
+        let ok = d.file_name().map(|n| n.to_string_lossy() == "com.xmjwr.biblia-studio").unwrap_or(false);
+        if ok && d.exists() && !dirs.contains(&d) {
+            dirs.push(d);
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let list = dirs.iter().map(|d| format!("rmdir /S /Q \"{}\"", d.display())).collect::<Vec<_>>().join(" & ");
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", &format!("ping -n 4 127.0.0.1 >nul & {}", list)])
+            .creation_flags(0x08000000) // bez okna konsoli
+            .spawn();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let list = dirs.iter().map(|d| format!("rm -rf '{}'", d.display())).collect::<Vec<_>>().join("; ");
+        let _ = std::process::Command::new("sh").args(["-c", &format!("sleep 3; {}", list)]).spawn();
+    }
+    app.exit(0);
+    Ok(())
+}
+
 /// Okno wyboru pliku paczki (.scrmod). Zwraca ścieżkę albo None, gdy użytkownik anulował.
 #[tauri::command]
 async fn pick_scrmod(app: AppHandle, allowed: State<'_, Allowed>) -> Result<Option<String>, String> {
@@ -227,7 +257,7 @@ pub fn run() {
         .plugin(tauri_plugin_sql::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![get_db_path, pending_migration, finish_migration, pick_scrmod, pick_scrdict, read_scrmod, pick_rtf, pick_save_scrmod, read_bytes, write_file])
+        .invoke_handler(tauri::generate_handler![get_db_path, pending_migration, finish_migration, delete_app_data, pick_scrmod, pick_scrdict, read_scrmod, pick_rtf, pick_save_scrmod, read_bytes, write_file])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

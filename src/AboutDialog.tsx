@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type Database from "@tauri-apps/plugin-sql";
+import { invoke } from "@tauri-apps/api/core";
 import { removeDict } from "./modules";
 
 const APP_NAME = "Scriptorium";
@@ -21,6 +22,17 @@ type Props = {
 };
 
 export default function AboutDialog({ db, focusDict, onClose, onDictsChanged }: Props) {
+  const [wipe, setWipe] = useState(false);
+  const [wipeErr, setWipeErr] = useState("");
+  async function wipeAll() {
+    try {
+      try { localStorage.clear(); } catch { /* ignoruj */ }
+      await db.close(); // bez argumentu zamyka wszystkie połączenia z bazą
+      await invoke("delete_app_data");
+    } catch (e) {
+      setWipeErr(String(e));
+    }
+  }
   const [trs, setTrs] = useState<Tr[]>([]);
   const [dicts, setDicts] = useState<Dict[]>([]);
   const [comms, setComms] = useState<Comm[]>([]);
@@ -208,6 +220,23 @@ export default function AboutDialog({ db, focusDict, onClose, onDictsChanged }: 
             projektów Open Scriptures, MorphGNT, STEPBible (Tyndale House), CenterBLC i wszystkim, którzy udostępnili
             swoje dane na wolnych licencjach.
           </p>
+
+          <h3>Usuwanie danych programu</h3>
+          <p className="small">
+            Odinstalowanie programu nie usuwa Twojej bazy (teksty, słowniki, doinstalowane paczki) ani ustawień.
+            Jeśli rezygnujesz z programu na stałe, możesz je usunąć poniżej, a potem odinstalować program. Po
+            usunięciu danych program zamknie się; przy ponownym uruchomieniu zacznie od czystej bazy.
+          </p>
+          {!wipe ? (
+            <button className="btn" onClick={() => setWipe(true)}>Usuń wszystkie dane programu…</button>
+          ) : (
+            <div className="dwarn">
+              <p><strong>Tego nie można cofnąć.</strong> Zostaną usunięte baza, wszystkie doinstalowane przekłady i słowniki oraz ustawienia.</p>
+              <button className="btn" onClick={wipeAll}>Tak, usuń i zamknij program</button>{" "}
+              <button className="btn" onClick={() => setWipe(false)}>Anuluj</button>
+              {wipeErr && <p className="error">{wipeErr}</p>}
+            </div>
+          )}
         </div>
       </div>
     </div>
