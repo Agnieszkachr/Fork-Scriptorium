@@ -233,6 +233,7 @@ export default function App() {
   const [chapter, setChapter] = useState(SESSION.chapter ?? 1);
   const [verse, setVerse] = useState(SESSION.verse ?? 1);
   const [chapterCount, setChapterCount] = useState(1);
+  const [psaNoteOff, setPsaNoteOff] = useState(() => { try { return localStorage.getItem("biblia.psanote") === "off"; } catch { return false; } });
   const [gIds, setGIds] = useState<number[]>([]);   // przekłady z numeracją psalmów grecko-wulgatową (LXX, Wujek, Wulgata)
   const [verseCount, setVerseCount] = useState(1);
   const [mode, setMode] = useState<Mode>(SESSION.mode ?? "verse");
@@ -1221,11 +1222,17 @@ export default function App() {
 
   return (
     <div className="app" style={appStyle}>
-      {bookId === psaId && apoId == null && gIds.some((id) => active.includes(id) || id === primaryId) && (
+      {!psaNoteOff && bookId === psaId && apoId == null && gIds.some((id) => active.includes(id) || id === primaryId) && (
         <div className="psanote">
           Psalmy: numeracja według tekstu hebrajskiego (jak w BT). Przekłady oparte na Septuagincie i Wulgacie
           ({translations.filter((t) => gIds.includes(t.id) && (active.includes(t.id) || t.id === primaryId)).map((t) => t.code).join(", ")})
           są przeliczone automatycznie, np. LXX Ps 22 = Ps 23.
+          <button
+            className="psaclose"
+            title="Zamknij i nie pokazuj więcej"
+            aria-label="Zamknij"
+            onClick={() => { setPsaNoteOff(true); try { localStorage.setItem("biblia.psanote", "off"); } catch { /* ignoruj */ } }}
+          >×</button>
         </div>
       )}
       {migError && (

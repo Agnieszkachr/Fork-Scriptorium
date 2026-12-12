@@ -422,3 +422,7 @@ table.lic tr.editing { background: var(--surface2); }
 .migbanner { background: #fff4e5; color: #7a4a00; border-bottom: 1px solid #f0c27a; padding: 8px 14px; font-size: 13px; }
 
 .psanote { background: #eef4ff; color: #1f4f99; border-bottom: 1px solid #c5d8f5; padding: 4px 14px; font-size: 12px; }
+
+.psanote { position: relative; padding-right: 34px; }
+.psaclose { position: absolute; right: 8px; top: 1px; border: 0; background: transparent; color: inherit; font-size: 18px; line-height: 1; cursor: pointer; }
+.psaclose:hover { color: #b42318; }
