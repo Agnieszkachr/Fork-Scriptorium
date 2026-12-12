@@ -22,3 +22,14 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# dane - nie wrzucać do repozytorium
+*.db
+*.db-journal
+*.scrmod
+*.scrdict
+src-tauri/resources/
+zrodla/
+paczki/
+*.rtf
+__pycache__/

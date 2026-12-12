@@ -451,6 +451,8 @@ def main():
         ("STEPBible-Data: TBESG (Abbott-Smith), TBESH", "CC BY 4.0 (Tyndale House / STEPBible.org); TBESH wg Online Bible - wymaga zgody przy dystrybucji", "https://github.com/STEPBible/STEPBible-Data"),
     ])
     db.execute("INSERT INTO verses_fts(verses_fts) VALUES('rebuild')")
+    from add_words import build_words
+    print("Słowa do podpowiedzi:", build_words(db))
     db.commit(); db.execute("VACUUM"); db.close()
     print("Gotowe:", a.out, f"({os.path.getsize(a.out)/1e6:.1f} MB)")
 
