@@ -1,0 +1,54 @@
+name: Build Linux
+
+# Uruchamiany ręcznie: zakładka Actions -> "Build Linux" -> "Run workflow".
+# Baza podstawowa (biblia_base.db) jest pobierana z Release o tagu "data", tak jak w wersji dla macOS.
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Zainstaluj biblioteki systemowe Tauri
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev libgtk-3-dev libayatana-appindicator3-dev xdg-utils
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Pobierz bazę podstawową z Release "data"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p src-tauri/resources
+          gh release download data --repo "$GITHUB_REPOSITORY" --pattern biblia_base.db --dir src-tauri/resources --clobber
+          ls -la src-tauri/resources
+
+      - run: npm ci
+
+      - name: Zbuduj instalatory (AppImage, deb, rpm)
+        run: npm run tauri build
+
+      - name: Wgraj instalatory jako artefakt
+        uses: actions/upload-artifact@v4
+        with:
+          name: Scriptorium-Linux
+          path: |
+            src-tauri/target/release/bundle/appimage/*.AppImage
+            src-tauri/target/release/bundle/deb/*.deb
+            src-tauri/target/release/bundle/rpm/*.rpm
+          if-no-files-found: error
+          retention-days: 14

@@ -507,7 +507,6 @@ export default function App() {
     // wybrane przekłady oraz przekład do widoku całego rozdziału (liczby z bazy, więc bezpieczne)
     const whole = apoId != null;     // apokryf: cały tekst dzieła naraz
     const wanted = whole ? [apoId as number] : primaryId != null ? [...new Set([...active, primaryId])] : active;
-    const ids = wanted.join(",") || "0";
     const tokIds = translations
       .filter((t) => wanted.includes(t.id) && t.has_tokens)
       .map((t) => t.id)
