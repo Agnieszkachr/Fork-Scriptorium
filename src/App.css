@@ -420,3 +420,5 @@ table.lic tr.editing { background: var(--surface2); }
 .fatal h2 { color: #b42318; }
 
 .migbanner { background: #fff4e5; color: #7a4a00; border-bottom: 1px solid #f0c27a; padding: 8px 14px; font-size: 13px; }
+
+.psanote { background: #eef4ff; color: #1f4f99; border-bottom: 1px solid #c5d8f5; padding: 4px 14px; font-size: 12px; }

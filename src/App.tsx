@@ -8,6 +8,7 @@ import SettingsDialog from "./SettingsDialog";
 import PackageMaker from "./PackageMaker";
 import AboutDialog from "./AboutDialog";
 import { sanitizeHtml } from "./sanitize";
+import { PSA_BW, gToMt, mtSegments, segWhere } from "./psalms";
 import Splash from "./Splash";
 import { finishMigration, getDbPath, installDictPackage, installPackage, migrateUserData, pendingMigration, pickDictPackage, pickPackage, removeTranslation } from "./modules";
 import { GREEK_MAP, HEBREW_MAP, toScript } from "./translit";
@@ -232,6 +233,7 @@ export default function App() {
   const [chapter, setChapter] = useState(SESSION.chapter ?? 1);
   const [verse, setVerse] = useState(SESSION.verse ?? 1);
   const [chapterCount, setChapterCount] = useState(1);
+  const [gIds, setGIds] = useState<number[]>([]);   // przekłady z numeracją psalmów grecko-wulgatową (LXX, Wujek, Wulgata)
   const [verseCount, setVerseCount] = useState(1);
   const [mode, setMode] = useState<Mode>(SESSION.mode ?? "verse");
   const [rows, setRows] = useState<Row[]>([]);
@@ -437,26 +439,66 @@ export default function App() {
     });
   }, [ready, translations, active, primaryId, bookId, chapter, verse, mode, apoId]);
 
-  // 2. Zmiana księgi: ile ma rozdziałów
+  const psaId = books.find((b) => b.bw === PSA_BW)?.id ?? null;
+
+  // Które przekłady numerują Psalmy po grecku/wulgatowemu: w nich Ps 9 ma ok. 39 wersetów (w hebrajskim 21)
+  useEffect(() => {
+    const db = dbRef.current;
+    if (!ready || !db || psaId == null) return;
+    db.select<{ translation_id: number; n: number }[]>(
+      "SELECT translation_id, COUNT(*) AS n FROM verses WHERE book_id = $1 AND chapter = 9 GROUP BY translation_id", [psaId])
+      .then((r) => setGIds(r.filter((x) => x.n > 30).map((x) => x.translation_id)))
+      .catch(() => setGIds([]));
+  }, [ready, translations, psaId]);
+
+  // Przekłady, według których liczymy rozdziały i wersety (wybrane; w trybie apokryfu wszystkie)
+  const navIds = (() => {
+    const ids = [...new Set([...active, ...(primaryId != null ? [primaryId] : [])])].filter((id) => !apoTrIds.includes(id));
+    return apoId != null || ids.length === 0 ? null : ids;
+  })();
+  const navKey = navIds ? navIds.join(",") : "";
+
+  // 2. Zmiana księgi: ile ma rozdziałów (według wybranych przekładów; Psalmy: 150, a 151 tylko gdy ma go któryś z nich)
   useEffect(() => {
     const db = dbRef.current;
     if (!ready || !db) return;
-    db.select<{ m: number }[]>("SELECT MAX(chapter) AS m FROM verses WHERE book_id = $1", [bookId])
+    const inList = navIds ? `AND translation_id IN (${navKey})` : "";
+    if (bookId === psaId) {
+      db.select<{ x: number }[]>(`SELECT 1 AS x FROM verses WHERE book_id = $1 AND chapter = 151 ${inList} LIMIT 1`, [bookId])
+        .then((r) => setChapterCount(r.length ? 151 : 150))
+        .catch((e) => setError(String(e)));
+      return;
+    }
+    db.select<{ m: number }[]>(`SELECT MAX(chapter) AS m FROM verses WHERE book_id = $1 ${inList}`, [bookId])
       .then((r) => setChapterCount(r[0]?.m ?? 1))
       .catch((e) => setError(String(e)));
-  }, [ready, bookId]);
+  }, [ready, bookId, navKey, psaId]);
 
   // 3. Zmiana rozdziału: ile ma wersetów
   useEffect(() => {
     const db = dbRef.current;
     if (!ready || !db) return;
-    db.select<{ m: number }[]>(
-      "SELECT MAX(verse) AS m FROM verses WHERE book_id = $1 AND chapter = $2",
-      [bookId, chapter]
-    )
-      .then((r) => setVerseCount(r[0]?.m ?? 1))
+    const gset = new Set(gIds);
+    const psa = bookId === psaId;
+    const idsN = navIds && psa ? navIds.filter((id) => !gset.has(id)) : navIds;
+    const idsG = navIds && psa ? navIds.filter((id) => gset.has(id)) : [];
+    const jobs: Promise<number>[] = [];
+    if (!(psa && navIds && idsN && idsN.length === 0)) {
+      const inList = idsN ? `AND translation_id IN (${idsN.join(",")})` : "";
+      jobs.push(db.select<{ m: number | null }[]>(
+        `SELECT MAX(verse) AS m FROM verses WHERE book_id = $1 AND chapter = $2 ${inList}`, [bookId, chapter]).then((r) => r[0]?.m ?? 0));
+    }
+    if (psa && idsG.length) {
+      const segs = mtSegments(chapter);
+      jobs.push(db.select<{ chapter: number; m: number }[]>(
+        `SELECT chapter, MAX(verse) AS m FROM verses WHERE book_id = $1 AND translation_id IN (${idsG.join(",")})
+         AND (${segWhere(segs)}) GROUP BY chapter`, [bookId])
+        .then((r) => Math.max(0, ...r.map((x) => gToMt(x.chapter, x.m)[1]))));
+    }
+    Promise.all(jobs)
+      .then((v) => setVerseCount(Math.max(1, ...v)))
       .catch((e) => setError(String(e)));
-  }, [ready, bookId, chapter]);
+  }, [ready, bookId, chapter, navKey, psaId, gIds]);
 
   // 4. Pobranie tekstu (i słów z analizą) do wyświetlenia
   useEffect(() => {
@@ -472,27 +514,53 @@ export default function App() {
       .join(",");
     const cont = mode === "continuous" && !whole;   // tekst ciągły: cała księga naraz
     const onlyVerse = mode === "verse" && !whole;
+    // Psalmy: przekłady z numeracją grecko-wulgatową czytamy osobno i przeliczamy na numerację hebrajską
+    const isPsa = bookId === psaId && !whole;
+    const gset = new Set(isPsa ? gIds : []);
+    const wantedG = wanted.filter((id) => gset.has(id));
+    const idsG = wantedG.join(",");
+    const idsN = wanted.filter((id) => !gset.has(id)).join(",") || "0";
+    const tokIdsAll = tokIds ? tokIds.split(",").map(Number) : [];
+    const tokG = tokIdsAll.filter((id) => gset.has(id)).join(",");
+    const tokN = tokIdsAll.filter((id) => !gset.has(id)).join(",");
     const params = whole || cont ? [bookId] : onlyVerse ? [bookId, chapter, verse] : [bookId, chapter];
     const verseFilter = onlyVerse ? "AND verse = $3" : "";
 
     const rowsSql = whole || cont
       ? `SELECT translation_id, chapter, verse, text FROM verses
-         WHERE book_id = $1 AND translation_id IN (${ids}) ORDER BY chapter, verse`
+         WHERE book_id = $1 AND translation_id IN (${idsN}) ORDER BY chapter, verse`
       : `SELECT translation_id, chapter, verse, text FROM verses
          WHERE book_id = $1 AND chapter = $2 ${verseFilter}
-         AND translation_id IN (${ids}) ORDER BY verse`;
+         AND translation_id IN (${idsN}) ORDER BY verse`;
     const tokSql = cont
       ? `SELECT translation_id, chapter, verse, pos, text, lemma, strong, morph FROM tokens
-         WHERE book_id = $1 AND translation_id IN (${primaryId ?? 0}) ORDER BY chapter, verse, pos`
+         WHERE book_id = $1 AND translation_id IN (${gset.has(primaryId ?? 0) ? 0 : primaryId ?? 0}) ORDER BY chapter, verse, pos`
       : `SELECT translation_id, chapter, verse, pos, text, lemma, strong, morph FROM tokens
          WHERE book_id = $1 AND chapter = $2 ${verseFilter}
-         AND translation_id IN (${tokIds}) ORDER BY translation_id, verse, pos`;
+         AND translation_id IN (${tokN || 0}) ORDER BY translation_id, verse, pos`;
+
+    // przekłady grecko-wulgatowe: wybór fragmentów odpowiadających rozdziałowi hebrajskiemu i przeliczenie numerów
+    const segCond = cont ? "1=1" : segWhere(mtSegments(chapter));
+    const gRowsSql = `SELECT translation_id, chapter, verse, text FROM verses
+         WHERE book_id = $1 AND translation_id IN (${idsG || 0}) AND (${segCond})`;
+    const gTokIds = cont ? (gset.has(primaryId ?? 0) ? String(primaryId) : "") : tokG;
+    const gTokSql = `SELECT translation_id, chapter, verse, pos, text, lemma, strong, morph FROM tokens
+         WHERE book_id = $1 AND translation_id IN (${gTokIds || 0}) AND (${segCond})`;
+    const remap = <T extends { chapter: number; verse: number }>(list: T[]): T[] =>
+      list.map((x) => { const [c, v] = gToMt(x.chapter, x.verse); return { ...x, chapter: c, verse: v }; })
+        .filter((x) => cont || (x.chapter === chapter && (!onlyVerse || x.verse === verse)));
 
     Promise.all([
       db.select<Row[]>(rowsSql, params),
-      tokIds && !whole ? db.select<Token[]>(tokSql, params) : Promise.resolve([] as Token[]),
+      tokN && !whole && !(cont && gset.has(primaryId ?? 0)) ? db.select<Token[]>(tokSql, params) : Promise.resolve([] as Token[]),
+      idsG ? db.select<Row[]>(gRowsSql, [bookId]).then(remap) : Promise.resolve([] as Row[]),
+      gTokIds && !whole ? db.select<Token[]>(gTokSql, [bookId]).then(remap) : Promise.resolve([] as Token[]),
     ])
-      .then(async ([r, t]) => {
+      .then(async ([r0, t0, rg, tg]) => {
+        const r = rg.length ? [...r0, ...rg.sort((a, b) => a.chapter - b.chapter || a.verse - b.verse)] : r0;
+        const t = tg.length
+          ? [...t0, ...tg.sort((a, b) => a.translation_id - b.translation_id || a.chapter - b.chapter || a.verse - b.verse || a.pos - b.pos)]
+          : t0;
         // hasła słownikowe dla wyświetlanych słów (tylko te, których jeszcze nie mamy)
         const need = new Set<string>();
         for (const tok of t) {
@@ -517,7 +585,7 @@ export default function App() {
         setError("");
       })
       .catch((e) => setError(String(e)));
-  }, [ready, bookId, mode === "continuous" ? 0 : chapter, mode === "verse" ? verse : 0, mode, active, translations, primaryId, apoId]);
+  }, [ready, bookId, mode === "continuous" ? 0 : chapter, mode === "verse" ? verse : 0, mode, active, translations, primaryId, apoId, gIds, psaId]);
 
   // 4b. Hasła klikniętego słowa we wszystkich włączonych słownikach (ładowane na żądanie)
   useEffect(() => {
@@ -743,9 +811,11 @@ export default function App() {
       return;
     }
     if (apoId != null) setApoId(null);
+    // trafienie w przekładzie z numeracją grecko-wulgatową: przelicz Psalm na numerację hebrajską
+    const [hc, hv] = h.book_id === psaId && searchTr != null && gIds.includes(searchTr) ? gToMt(h.chapter, h.verse) : [h.chapter, h.verse];
     setBookId(h.book_id);
-    setChapter(h.chapter);
-    setVerse(h.verse);
+    setChapter(hc);
+    setVerse(hv);
     if (mode === "chapter") setMode("verse");
   }
 
@@ -1005,7 +1075,7 @@ export default function App() {
           [pb.id]
         );
         setBookId(pb.id);
-        setChapter(r[0]?.m ?? 1);
+        setChapter(pb.id === psaId ? 150 : r[0]?.m ?? 1);
         setVerse(1);
       }
     }
@@ -1152,6 +1222,13 @@ export default function App() {
 
   return (
     <div className="app" style={appStyle}>
+      {bookId === psaId && apoId == null && gIds.some((id) => active.includes(id) || id === primaryId) && (
+        <div className="psanote">
+          Psalmy: numeracja według tekstu hebrajskiego (jak w BT). Przekłady oparte na Septuagincie i Wulgacie
+          ({translations.filter((t) => gIds.includes(t.id) && (active.includes(t.id) || t.id === primaryId)).map((t) => t.code).join(", ")})
+          są przeliczone automatycznie, np. LXX Ps 22 = Ps 23.
+        </div>
+      )}
       {migError && (
         <div className="migbanner">
           {migError} <button className="linkbtn" onClick={() => setMigError(null)}>Zamknij</button>

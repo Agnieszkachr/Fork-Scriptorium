@@ -128,16 +128,18 @@ async fn delete_app_data(app: AppHandle) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
-        let list = dirs.iter().map(|d| format!("rmdir /S /Q \"{}\"", d.display())).collect::<Vec<_>>().join(" & ");
+        // raw_arg: cmd.exe nie rozumie cudzysłowów, które Rust sam dokłada do zwykłych argumentów
+        let rm = dirs.iter().map(|d| format!("rmdir /S /Q \"{}\"", d.display())).collect::<Vec<_>>().join(" & ");
+        let line = format!("/C \"ping -n 4 127.0.0.1 >nul & {rm} & ping -n 5 127.0.0.1 >nul & {rm}\"");
         let _ = std::process::Command::new("cmd")
-            .args(["/C", &format!("ping -n 4 127.0.0.1 >nul & {}", list)])
+            .raw_arg(line)
             .creation_flags(0x08000000) // bez okna konsoli
             .spawn();
     }
     #[cfg(not(target_os = "windows"))]
     {
         let list = dirs.iter().map(|d| format!("rm -rf '{}'", d.display())).collect::<Vec<_>>().join("; ");
-        let _ = std::process::Command::new("sh").args(["-c", &format!("sleep 3; {}", list)]).spawn();
+        let _ = std::process::Command::new("sh").args(["-c", &format!("sleep 3; {list}; sleep 4; {list}")]).spawn();
     }
     app.exit(0);
     Ok(())
