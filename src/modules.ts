@@ -298,7 +298,7 @@ export async function migrateUserData(db: Database, oldPath: string, onProgress:
     }
     onProgress("Gotowe", 1);
   } finally {
-    try { await old.close(); } catch { /* ignoruj */ }
+    try { await old.close(old.path); } catch { /* ignoruj */ }
   }
   return result;
 }
