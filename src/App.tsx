@@ -10,12 +10,15 @@ import AboutDialog from "./AboutDialog";
 import { sanitizeHtml } from "./sanitize";
 import { PSA_BW, gToMt, mtSegments, segWhere } from "./psalms";
 import Splash from "./Splash";
-import { finishMigration, getDbPath, installDictPackage, installPackage, migrateUserData, pendingMigration, pickDictPackage, pickPackage, removeTranslation } from "./modules";
+import { cleanupInterrupted, finishMigration, getDbPath, installDictPackage, installPackage, migrateUserData, pendingMigration, pickDictPackage, pickPackage, rebuildSearchIndex, removeTranslation, searchIndexStale, type Installed } from "./modules";
 import { GREEK_MAP, HEBREW_MAP, toScript } from "./translit";
 import { cssFamily, loadSettings, saveSettings, ZOOM_MAX, ZOOM_MIN, type Script, type Settings } from "./settings";
 import "./App.css";
 
 const MAX_HITS = 500;
+
+// "$3,$4,$5" dla n = 3 i from = 2: znaczniki parametrów zapytania (wartości nigdy nie są wklejane w tekst SQL)
+const marks = (n: number, from = 0) => Array.from({ length: n }, (_, i) => `$${from + i + 1}`).join(",");
 
 type Book = { id: number; bw: string; short_pl: string; name_pl: string; testament?: string };
 type ApoNote = { chapter: number; verse: number; kind: string; n: number; text: string };
@@ -216,7 +219,7 @@ export default function App() {
   const SPLASH_MIN_MS = 2200;
   const splashStart = useRef(Date.now());
   const [splashFade, setSplashFade] = useState(false);
-  const [mig, setMig] = useState<{ msg: string; frac: number } | null>(null);
+  const [mig, setMig] = useState<{ msg: string; frac: number; info?: string } | null>(null);
   const [migError, setMigError] = useState<string | null>(null);
   const [splashDone, setSplashDone] = useState(false);
   const [books, setBooks] = useState<Book[]>([]);
@@ -374,17 +377,33 @@ export default function App() {
         const path = (await getDbPath()).replace(/\\/g, "/");
         const db = await Database.load("sqlite:" + path);
         dbRef.current = db;
+        // instalacja przerwana np. zamknięciem programu: usuń dane zapisane "na boku" (poprzednia wersja zostaje)
+        try {
+          await cleanupInterrupted(db);
+        } catch {
+          /* baza tylko do odczytu albo uszkodzona: błąd pokaże się przy pierwszym zapisie */
+        }
         // po aktualizacji programu: przenieś przekłady i słowniki doinstalowane przez użytkownika do nowej bazy
         try {
           const pend = await pendingMigration();
           if (pend) {
-            setMig({ msg: "Przygotowuję aktualizację…", frac: 0 });
-            await migrateUserData(db, pend, (msg, frac) => setMig({ msg, frac }));
+            const info = "Program zawiera nowszą bazę tekstów i słowników. Przenoszę Twoje własne przekłady i słowniki — to dzieje się jednorazowo, nie zamykaj programu.";
+            setMig({ msg: "Przygotowuję aktualizację…", frac: 0, info });
+            await migrateUserData(db, pend, (msg, frac) => setMig({ msg, frac, info }));
             await finishMigration();
           }
         } catch (e) {
           // stara baza zostaje na dysku - przenoszenie zostanie ponowione przy następnym uruchomieniu
           setMigError("Nie udało się przenieść Twoich przekładów i słowników ze starej bazy: " + String(e) + " Dane nie zostały usunięte; program spróbuje ponownie przy następnym uruchomieniu.");
+        }
+        // indeks wyszukiwania po przeniesieniu danych albo po przerwanej wcześniej przebudowie
+        try {
+          if (await searchIndexStale(db)) {
+            setMig({ msg: "Buduję indeks wyszukiwania…", frac: 0.5, info: "Poprzednia zmiana przekładów nie została dokończona. Kończę ją teraz, to potrwa chwilę." });
+            await rebuildSearchIndex(db);
+          }
+        } catch (e) {
+          setMigError("Nie udało się zbudować indeksu wyszukiwania: " + String(e) + " Program spróbuje ponownie przy następnym uruchomieniu.");
         }
         setMig(null);
         const { tr, apoIds } = await loadCatalog(db);
@@ -572,9 +591,9 @@ export default function App() {
         }
         if (need.size > 0) {
           const keys = [...need];
-          const list = keys.map((k) => `'${k}'`).join(",");
           const got = await db.select<LexEntry[]>(
-            `SELECT strong, lemma, translit, gloss_en, definition FROM lexicon WHERE strong IN (${list})`
+            `SELECT strong, lemma, translit, gloss_en, definition FROM lexicon WHERE strong IN (${marks(keys.length)})`,
+            keys
           );
           for (const k of keys) lexCache.current[k] = null;
           for (const e of got) lexCache.current[e.strong] = e;
@@ -602,8 +621,9 @@ export default function App() {
     }
     let cancelled = false;
     db.select<{ dict: string; strong: string; html: string }[]>(
-      `SELECT dict, strong, html FROM dict_entries WHERE strong IN (${keys.map((k) => `'${k}'`).join(",")})
-       AND dict IN (${on.map((c) => `'${c}'`).join(",")})`
+      `SELECT dict, strong, html FROM dict_entries WHERE strong IN (${marks(keys.length)})
+       AND dict IN (${marks(on.length, keys.length)})`,
+      [...keys, ...on]
     )
       .then((r) => {
         if (cancelled) return;
@@ -638,9 +658,9 @@ export default function App() {
     let cancelled = false;
     db.select<CommEntry[]>(
       `SELECT id, cset, k1, k2, author, work, url, text FROM comments
-       WHERE book_id = $1 AND k1 <= $2 AND k2 >= $2 AND cset IN (${sets.map((c) => `'${c}'`).join(",")})
+       WHERE book_id = $1 AND k1 <= $2 AND k2 >= $2 AND cset IN (${marks(sets.length, 2)})
        ORDER BY cset, author, (k2 - k1), id LIMIT 400`,
-      [bookId, k]
+      [bookId, k, ...sets]
     )
       .then((r) => !cancelled && setComments(r))
       .catch(() => !cancelled && setComments([]));
@@ -979,10 +999,7 @@ export default function App() {
       setPkgFrac(0.01);
       setPkgMsg("Wczytuję paczkę…");
       const res = await installPackage(db, path, (m, f) => { setPkgMsg(m); setPkgFrac(f); });
-      const { tr, apoIds } = await loadCatalog(db);
-      const t = tr.find((x) => x.code === res.code);
-      if (t && !apoIds.includes(t.id)) setActive((a) => (a.includes(t.id) ? a : [...a, t.id]));
-      setPkgMsg(`Zainstalowano: ${res.name} (${res.verses} wersetów).`);
+      await afterInstall(db, res);
     } catch (e) {
       setPkgMsg("Błąd instalacji: " + String(e));
     } finally {
@@ -991,13 +1008,28 @@ export default function App() {
     }
   }
 
-  async function packageMade(code: string, name: string, verses: number) {
+  async function packageMade(res: Installed) {
     const db = dbRef.current;
     if (!db) return;
-    const { tr, apoIds } = await loadCatalog(db);
-    const t = tr.find((x) => x.code === code);
-    if (t && !apoIds.includes(t.id)) setActive((a) => (a.includes(t.id) ? a : [...a, t.id]));
-    setPkgMsg(`Zainstalowano: ${name} (${verses} wersetów).`);
+    await afterInstall(db, res);
+  }
+
+  // Po instalacji: odśwież listę i włącz przekład. Zastąpiony przekład ma nowy numer, więc wybory
+  // użytkownika (zestaw przekładów, przekład wiodący, wyszukiwanie, otwarty apokryf) przechodzą na nowy.
+  async function afterInstall(db: Database, res: Installed) {
+    const old = res.replacedId;
+    if (old != null && old !== res.id) {
+      const swap = (x: number) => (x === old ? res.id : x);
+      setActive((a) => a.map(swap));
+      setPrimaryId((p) => (p === old ? res.id : p));
+      setSearchTr((s) => (s === old ? res.id : s));
+      setApoId((p) => (p === old ? res.id : p));
+      setSel((s) => (s && s.tr.id === old ? null : s));
+      setTip(null);
+    }
+    const { apoIds } = await loadCatalog(db);
+    if (!apoIds.includes(res.id)) setActive((a) => (a.includes(res.id) ? a : [...a, res.id]));
+    setPkgMsg(`Zainstalowano: ${res.name} (${res.verses} wersetów).`);
   }
 
   async function removePackageFlow(id: number) {
@@ -1206,7 +1238,7 @@ export default function App() {
         <h2>Aktualizacja bazy danych</h2>
         <p>{mig.msg}</p>
         <progress value={mig.frac} max={1} style={{ width: "100%" }} />
-        <p className="muted small">Program zawiera nowszą bazę tekstów i słowników. Przenoszę Twoje własne przekłady i słowniki — to dzieje się jednorazowo, nie zamykaj programu.</p>
+        {mig.info && <p className="muted small">{mig.info}</p>}
       </div>
     );
   }
@@ -1930,7 +1962,7 @@ export default function App() {
                     </tbody>
                   </table>
                   {dicts
-                    .filter((d) => dictOn.includes(d.code) && d.scope.includes(selScript))
+                    .filter((d) => dictOn.includes(d.code) && (d.scope ?? "").includes(selScript))
                     .map((d) => (
                       <section key={d.code} className="lexfull dictsec">
                         <h3>{d.name}{d.restricted ? <span className="dwarn"> ⚠</span> : null}</h3>
@@ -1947,7 +1979,7 @@ export default function App() {
                       <p>{selLex.definition}</p>
                     </details>
                   )}
-                  {dicts.length > 0 && !dicts.some((d) => dictOn.includes(d.code) && d.scope.includes(selScript)) && (
+                  {dicts.length > 0 && !dicts.some((d) => dictOn.includes(d.code) && (d.scope ?? "").includes(selScript)) && (
                     <p className="muted small">Włącz słowniki w zakładce „Słowniki i komentarze”.</p>
                   )}
                 </>
