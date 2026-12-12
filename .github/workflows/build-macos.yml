@@ -29,9 +29,14 @@ jobs:
       - name: Pobierz bazę podstawową z Release "data"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Repozytorium z wydaniem "data"; w forku można wskazać inne (publiczne) zmienną BASE_DB_REPO.
+          BASE_DB_REPO: ${{ vars.BASE_DB_REPO || github.repository }}
         run: |
           mkdir -p src-tauri/resources
-          gh release download data --repo "$GITHUB_REPOSITORY" --pattern biblia_base.db --dir src-tauri/resources --clobber
+          if ! gh release download data --repo "$BASE_DB_REPO" --pattern biblia_base.db --dir src-tauri/resources --clobber; then
+            echo "::error::Nie udało się pobrać biblia_base.db z wydania \"data\" w repozytorium $BASE_DB_REPO. Dodaj takie wydanie z tym plikiem albo ustaw zmienną repozytorium BASE_DB_REPO na publiczne repozytorium, które je ma (zob. README)."
+            exit 1
+          fi
           ls -la src-tauri/resources
 
       - run: npm ci
