@@ -36,3 +36,7 @@ W trybie `dev` program używa bazy wskazanej w zmiennej środowiskowej `SCRIPTOR
 ## GitHub Actions
 
 Workflow „Build macOS” uruchamia się ręcznie (zakładka Actions). Pobiera `biblia_base.db` z wydania `data` w tym samym repozytorium. Jeśli plik jest w innym, publicznym repozytorium, można je wskazać zmienną repozytorium `BASE_DB_REPO` (Settings, Secrets and variables, Actions, Variables), np. `wlasciciel/Scriptorium`.
+
+## Identyfikator programu w tym forku
+
+Fork używa identyfikatora `io.github.agnieszkachr.scriptorium` zamiast `com.xmjwr.biblia-studio`. Od identyfikatora zależy folder danych programu, więc fork i oryginał zainstalowane na jednym komputerze nie korzystają już z tej samej bazy i ustawień. Tej zmiany nie należy przenosić do oryginalnego repozytorium.
