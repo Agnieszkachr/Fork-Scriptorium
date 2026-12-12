@@ -1,0 +1,49 @@
+name: Build macOS
+
+# Uruchamiany ręcznie: zakładka Actions -> "Build macOS" -> "Run workflow".
+# Baza podstawowa (biblia_base.db) NIE jest w repozytorium - pobierana jest z Release o tagu "data".
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Pobierz bazę podstawową z Release "data"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p src-tauri/resources
+          gh release download data --repo "$GITHUB_REPOSITORY" --pattern biblia_base.db --dir src-tauri/resources --clobber
+          ls -la src-tauri/resources
+
+      - run: npm ci
+
+      - name: Zbuduj instalator (Intel + Apple Silicon)
+        run: npm run tauri build -- --target universal-apple-darwin
+
+      - name: Wgraj instalator jako artefakt
+        uses: actions/upload-artifact@v4
+        with:
+          name: Scriptorium-macOS
+          path: |
+            src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+          retention-days: 14
